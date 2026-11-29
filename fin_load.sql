@@ -47,23 +47,22 @@ SERVER pg_analytics_s3
 OPTIONS (files 's3://src-aviation/FIN/CSV/T_F41SCHEDULE_B43.csv');
 
 -- 3. create and load air_oai_dims.airframe_and_engine_inventory_annual from f41_schedule_b43_fdw
-drop table if exists air_oai_dims.airframe_and_engine_inventory_annual;
+drop table if exists air_oai_dims.airframe_and_engine_inventory_annual cascade;
 create table air_oai_dims.airframe_and_engine_inventory_annual 
 as
 select 
-    md5(f.YEAR::text ||'~'|| replace(f.CARRIER,' ','') ||'~'|| f.TAIL_NUMBER ||'~'|| f.SERIAL_NUMBER)::char(32) as inventory_key -- add seats_qty, capacity_lbr
+    md5(f.YEAR::text ||'~'|| replace(f.CARRIER,' ','') ||'~'|| replace(upper(f.TAIL_NUMBER),' ','') ||'~'|| f.SERIAL_NUMBER)::char(32) as inventory_key 
      , ae.airline_entity_id
      , max(ae.airline_entity_key)::char(32) as airline_entity_key
      , max(replace(f.CARRIER,' ',''))::varchar(3) as airline_oai_code
      , f.YEAR as year_nbr
-     , f.TAIL_NUMBER::varchar(10) as tail_nbr
+     , replace(upper(f.TAIL_NUMBER),' ','')::varchar(10) as tail_nbr
      , f.SERIAL_NUMBER::varchar(10) as serial_nbr
      , max(upper(f.MANUFACTURER))::varchar(75) as manufacturer_name
      , max(f.MODEL)::varchar(15) as model_ref
      , max(replace(f.AIRCRAFT_TYPE,' ',''))::varchar(10) as aircraft_oai_type
      , null::char(4) as aircraft_icao_type
      , null::varchar(3) as aircraft_iata_type
-     --, max(at.aircraft_type_brief_name) as aircraft_type_brief_name
      , min(f.MANUFACTURE_YEAR)::smallint as manufacture_year_nbr
      , min(f.ACQUISITION_DATE)::date as acquisition_date
      , max(f.AIRCRAFT_STATUS)::char(1) as aircraft_status_code
@@ -77,11 +76,9 @@ select
 from air_oai_dims.f41_schedule_b43_fdw f
 left join (select * from air_oai_dims.airline_entities where operating_region_code = 'Domestic') ae 
   on replace(f.CARRIER,' ','') = replace(ae.airline_oai_code,' ','')
---left join air_oai_dims.aircraft_types at on f.AIRCRAFT_TYPE = at.aircraft_type_oai_nbr::text
 where (f.YEAR::text ||'-01-01')::date between source_from_date and coalesce(source_thru_date, current_date)
---and at.aircraft_type_oai_nbr is not null
-group by ae.airline_entity_id, f.YEAR, f.TAIL_NUMBER, f.SERIAL_NUMBER, replace(f.CARRIER,' ','')
-order by ae.airline_entity_id, f.YEAR, f.TAIL_NUMBER, f.SERIAL_NUMBER;
+group by ae.airline_entity_id, f.YEAR, replace(upper(f.TAIL_NUMBER),' ',''), f.SERIAL_NUMBER, replace(f.CARRIER,' ','')
+order by ae.airline_entity_id, f.YEAR, replace(upper(f.TAIL_NUMBER),' ',''), f.SERIAL_NUMBER;
 
 -- 4. define keys and indexes
 alter table air_oai_dims.airframe_and_engine_inventory_annual add constraint airframe_and_engine_inventory_annual_pk primary key (inventory_key);
@@ -114,20 +111,21 @@ comment on column air_oai_dims.airframe_and_engine_inventory_annual.updated_ts i
 
 -- 6. create presentation layer views
 -- drop view if exists airlines_pg.airframe_and_engine_inventory_annual_v;
+/*
 create or replace view airlines_pg.airframe_and_engine_inventory_annual_v as
-select inventory_key
-	, airline_entity_id
-	, airline_entity_key
-	, airline_oai_code
+select 
+	inventory_key
 	, year_nbr 
+	, airline_oai_code -- CARRIER
 	, tail_nbr
 	, serial_nbr 
+	, airline_entity_id	
+	, airline_entity_key
 	, manufacturer_name
 	, model_ref
 	, aircraft_oai_type
 	, aircraft_icao_type
 	, aircraft_iata_type
-	--, aircraft_type_brief_name
 	, manufacture_year_nbr
 	, acquisition_date
 	, aircraft_status_code
@@ -135,25 +133,20 @@ select inventory_key
 	, seats_qty
 	, capacity_lbr
 from air_oai_dims.airframe_and_engine_inventory_annual;
+*/
 
 -- drop view if exists airlines_pg.airline_aircraft_by_tail_v;
 CREATE OR REPLACE VIEW airlines_pg.airline_aircraft_by_tail_v AS 
-SELECT airline_entity_id,
+SELECT 
+	airline_entity_id,
+	tail_nbr,
     max(airline_entity_key) AS airline_entity_key,
-    max(airline_oai_code::text) AS airline_oai_code,
+    max(airline_oai_code::text) AS airline_oai_code, -- CARRIER
     min(year_nbr) AS min_year_nbr,
     max(year_nbr) AS max_year_nbr,
-    tail_nbr,
     max(serial_nbr::text) AS serial_nbr,
     max(manufacturer_name::text) AS manufacturer_name,
-    max(model_ref::text) AS model_ref,
-    max(aircraft_oai_type::text) AS aircraft_oai_type,
-    max(aircraft_icao_type) AS aircraft_icao_type,
-    max(aircraft_iata_type::text) AS aircraft_iata_type,
     max(manufacture_year_nbr) AS manufacture_year_nbr,
-    max(acquisition_date) AS acquisition_date,
-    max(aircraft_status_code) AS aircraft_status_code,
-    max(operating_status_ind) AS operating_status_ind,
     max(seats_qty) AS seats_qty,
     max(capacity_lbr) AS capacity_lbr
 FROM air_oai_dims.airframe_and_engine_inventory_annual
