@@ -4,16 +4,21 @@
 
 ----------------------------------------------------
 -- STEPS:
--- 0. download and unzip pre-zipped data file: Annual Inventory of Airframe and Aircraft Engines
--- 1. create staging table 
--- 2. load/virtualize the data
--- 3. create and load air_oai_dims.airframe_and_engine_inventory_annual from f41_schedule_b43_fdw
--- 4. define keys and indexes
--- 5. add comments 
--- 6. create presentation layer views
+-- 0. download source data files: T_F41SCHEDULE_B43, L_AIRCRAFT_STATUS
+-- 1. create airframe and aircraft engines inventory table
+--  1.1. create staging table 
+--  1.2. load/virtualize source csv data 
+--  1.3. create target table and load data from staging
+-- 2. create aircraft status lookup 
+--  2.1. create staging table 
+--  2.2. load/virtualize source csv data 
+--  2.3. create target table and load data from staging
+-- 3. define keys and indexes
+-- 4. add comments 
+-- 5. create presentation layer views
 ----------------------------------------------------
 
--- 1. create staging table and load/virtualize the data
+-- 1.1. staging table (heap DDL for psql COPY; uncomment and use 1.2.1 instead of 1.2.2 if pg_analytics is not supported)
 DROP TABLE IF EXISTS air_oai_dims.f41_schedule_b43_fdw;
 CREATE TABLE air_oai_dims.f41_schedule_b43_fdw
 ( 
@@ -36,17 +41,17 @@ CREATE TABLE air_oai_dims.f41_schedule_b43_fdw
 	, UNIQUE_CARRIER                    varchar(7)      -- carrier_unique_oai_code
 );
 
--- 2. load/virtualize the data
--- 2.1. psql-based data load
+-- 1.2. load aircraft types into air_oai_dims.aircraft_types_fdw
+-- 1.2.1. psql-based data load
 -- psql "postgres://..." -c "\copy air_oai_dims.f41_schedule_b43_fdw FROM 'T_F41SCHEDULE_B43.csv' CSV HEADER";
--- 2.2. pg_analytics load (S3 URI)
+-- 1.2.2. pg_analytics load (S3 URI)
 DROP TABLE IF EXISTS air_oai_dims.f41_schedule_b43_fdw;
 DROP FOREIGN TABLE IF EXISTS air_oai_dims.f41_schedule_b43_fdw;
 CREATE FOREIGN TABLE air_oai_dims.f41_schedule_b43_fdw ()
 SERVER pg_analytics_s3
 OPTIONS (files 's3://src-aviation/FIN/CSV/T_F41SCHEDULE_B43.csv');
 
--- 3. create and load air_oai_dims.airframe_and_engine_inventory_annual from f41_schedule_b43_fdw
+-- 1.3. create and load air_oai_dims.airframe_and_engine_inventory_annual from f41_schedule_b43_fdw
 drop table if exists air_oai_dims.airframe_and_engine_inventory_annual cascade;
 create table air_oai_dims.airframe_and_engine_inventory_annual 
 as
@@ -80,11 +85,54 @@ where (f.YEAR::text ||'-01-01')::date between source_from_date and coalesce(sour
 group by ae.airline_entity_id, f.YEAR, replace(upper(f.TAIL_NUMBER),' ',''), f.SERIAL_NUMBER, replace(f.CARRIER,' ','')
 order by ae.airline_entity_id, f.YEAR, replace(upper(f.TAIL_NUMBER),' ',''), f.SERIAL_NUMBER;
 
--- 4. define keys and indexes
+
+-- 6.1. create staging table
+DROP TABLE IF EXISTS air_oai_dims.aircraft_status_fdw;
+CREATE TABLE air_oai_dims.aircraft_status_fdw
+( 
+	code char(1) not null
+	, description varchar(255) not null
+);
+
+-- 2.2. load aircraft types into air_oai_dims.aircraft_status_fdw
+-- 2.2.1. psql-based data load
+-- psql "postgres://..." -c "\copy air_oai_dims.aircraft_status_fdw FROM 'L_AIRCRAFT_STATUS.csv' CSV HEADER;"
+-- 2.2.2. pg_analytics load (S3 URI)
+DROP TABLE IF EXISTS air_oai_dims.aircraft_status_fdw;
+DROP FOREIGN TABLE IF EXISTS air_oai_dims.aircraft_status_fdw;
+CREATE FOREIGN TABLE air_oai_dims.aircraft_status_fdw ()
+SERVER pg_analytics_s3
+OPTIONS (files 's3://src-aviation/FIN/CSV/L_AIRCRAFT_STATUS.csv');
+
+-- 6.3. define final dimensional table and load the data
+drop table if exists air_oai_dims.aircraft_status;
+create table air_oai_dims.aircraft_status
+(
+  aircraft_status_code char(1) not null,
+  aircraft_status_desc varchar(55) not null,
+  created_by varchar(32) not null,
+  created_ts timestamp not null
+);
+
+insert into air_oai_dims.aircraft_status
+(
+  aircraft_status_code
+  , aircraft_status_desc
+  , created_by
+  , created_ts
+)
+select code as aircraft_status_code
+        ,description as aircraft_status_desc
+        ,current_user as created_by
+        ,current_timestamp as created_ts
+from air_oai_dims.aircraft_status_fdw;
+
+
+-- 3. define keys and indexes
 alter table air_oai_dims.airframe_and_engine_inventory_annual add constraint airframe_and_engine_inventory_annual_pk primary key (inventory_key);
 create unique index airframe_and_engine_inventory_annual_nk on air_oai_dims.airframe_and_engine_inventory_annual (airline_entity_id, year_nbr, tail_nbr, serial_nbr);
 
--- 5. add comments 
+-- 4. add comments 
 comment on table air_oai_dims.airframe_and_engine_inventory_annual is 'Annual Inventory of Airframe and Aircraft Engines.';
 comment on column air_oai_dims.airframe_and_engine_inventory_annual.inventory_key is 'composite hashed key of year_nbr~airline_oai_code~tail_nbr~serial_nbr.';
 comment on column air_oai_dims.airframe_and_engine_inventory_annual.airline_entity_id is 'Foreign key column to air_oai_dims.airline_entities.';
@@ -109,7 +157,7 @@ comment on column air_oai_dims.airframe_and_engine_inventory_annual.created_ts i
 comment on column air_oai_dims.airframe_and_engine_inventory_annual.updated_by is 'audit column, who modified this row?';
 comment on column air_oai_dims.airframe_and_engine_inventory_annual.updated_ts is 'audit column, when was this row modified?';
 
--- 6. create presentation layer views
+-- 5. create presentation layer views
 -- drop view if exists airlines_pg.airframe_and_engine_inventory_annual_v;
 /*
 create or replace view airlines_pg.airframe_and_engine_inventory_annual_v as
@@ -151,3 +199,9 @@ SELECT
     max(capacity_lbr) AS capacity_lbr
 FROM air_oai_dims.airframe_and_engine_inventory_annual
 GROUP BY airline_entity_id, tail_nbr;
+
+-- drop view if exists airlines_pg.aircraft_status_v;
+CREATE OR REPLACE VIEW airlines_pg.aircraft_status_v AS 
+select aircraft_status_code
+        ,aircraft_status_desc
+from air_oai_dims.aircraft_status;
