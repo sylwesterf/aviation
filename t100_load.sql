@@ -26,28 +26,6 @@
 -- 5. create presentation layer views
 ----------------------------------------------------
 
-
-
--- TODO. create air_oai_dims.airline_traffic_data_sources
-drop table if exists air_oai_dims.airline_traffic_data_sources;
-create table air_oai_dims.airline_traffic_data_sources
-as
-select 'DF'::varchar(5) as service_class_code, 'DOM, INTL carrier'::varchar(55) as descr, 'Domestic Data, Foreign Carriers'::varchar(255) as long_descr union
-select 'DU'::varchar(5) as service_class_code, 'DOM, US carrier'::varchar(55) as descr, 'Domestic Data, US Carriers Only'::varchar(255) as long_descr union
-select 'IF'::varchar(5) as service_class_code, 'INTL, INTL carrier'::varchar(55) as descr, 'International Data, Foreign Carriers'::varchar(255) as long_descr union
-select 'IU'::varchar(5) as service_class_code, 'INTL, US carrier'::varchar(55) as descr, 'International Data, US Carriers Only'::varchar(255) as long_descr
-order by 1;
-
--- drop view if exists airlines_pg.airline_traffic_data_sources_v:
-create or replace view airlines_pg.airline_traffic_data_sources_v as
-SELECT
-	service_class_code
-	, descr
-	, long_descr
-from air_oai_dims.airline_traffic_data_sources;
-
-
-
 -- 1. process Airline Traffic Market data
 -- 1.1. staging table (heap DDL for mstr_psql COPY; uncomment and use 1.2.1 instead of 1.2.2)
 -- DROP TABLE IF EXISTS air_oai_facts.f41_traffic_t100_market_fdw;
@@ -201,7 +179,7 @@ SELECT md5(year_month_nbr::char(6)
     ||'|'||airline_entity_key
     ||'|'||depart_airport_history_key
     ||'|'||arrive_airport_history_key
-    ) as airline_traffic_market_key2
+    ) as airline_traffic_market_key
 	 , year_month_nbr
 	 , service_class_code
 	 , max(airline_oai_code) as airline_oai_code
@@ -321,7 +299,6 @@ SELECT scheduled_departures_qty
 	, ramp_to_ramp_min
 	, air_time_min
 	, airline_unique_oai_code
-	-- , airline_usdot_id //repeated
 	, case when airline_oai_code = '5G' and airline_usdot_id is null then 21181
 	  when airline_oai_code = '0OQ' and airline_usdot_id is null then 21287
 	  when airline_oai_code = 'AQ' and airline_usdot_id is null then 19678
@@ -331,7 +308,6 @@ SELECT scheduled_departures_qty
 	  when airline_oai_code = '2HQ' is not null and airline_usdot_id is null then 21712
 	  else airline_usdot_id end::integer as airline_usdot_id
 	, airline_unique_name
-	-- , entity_unique_oai_code //repeated
 	, case when airline_oai_code = '5G' and airline_usdot_id is null then '71032'
 	  when airline_oai_code = '0OQ' and airline_usdot_id is null then '71056'
 	  when airline_oai_code = 'AQ' and (airline_usdot_id is null or airline_usdot_id = 19678)
@@ -352,7 +328,6 @@ SELECT scheduled_departures_qty
 	    and (depart_country_iso_code != 'US' or arrive_country_iso_code != 'US') then '11047'
 	 else entity_unique_oai_code end::varchar(15) as entity_unique_oai_code
 	, operating_region_code
-	--, airline_oai_code   //repeated
 	, case when airline_oai_code = '39Q' and airline_usdot_id = 21894 then 'AN'
 	  when airline_oai_code = '3GQ' and airline_usdot_id = 21869 then '36Q'
 	  when airline_oai_code = 'A0' and airline_usdot_id = 20234 and entity_unique_oai_code = '9486F' then '8R' --changed 
@@ -417,13 +392,7 @@ SELECT (f.year_nbr::char(4) || lpad(f.month_nbr::varchar(2),2,'0'))::integer as 
      , h2.airport_history_id as arrive_airport_history_id
      , h2.airport_history_key as arrive_airport_history_key
      , f.aircraft_type_oai_nbr
-	 , case when f.aircraft_configuration_id = 0 then 'N/A'
-	        when f.aircraft_configuration_id = 1 then 'PAX'
-	        when f.aircraft_configuration_id = 2 then 'FRT'
-	        when f.aircraft_configuration_id = 3 then 'CMB'
-	        when f.aircraft_configuration_id = 4 then 'SEA'
-	        when f.aircraft_configuration_id = 9 then 'EXP'
-	        else 'UNK' end::char(3) as aircraft_configuration_ref
+	 , f.aircraft_configuration_id
      , f.data_source_code
      , f.passengers_qty
      , f.freight_lbr
@@ -476,7 +445,7 @@ CREATE TABLE air_oai_facts.airline_traffic_segment
 	, arrive_airport_history_id					integer 		not null
 	, arrive_airport_history_key				char(32) 		not null
 	, aircraft_type_oai_nbr						integer			not null
-	, aircraft_configuration_ref				char(3)			not null
+	, aircraft_configuration_id					smallint		not null
 	, data_source_code							varchar(5)		not null
 	, scheduled_departures_qty					integer			not null
 	, performed_departures_qty					integer			not null
@@ -501,7 +470,7 @@ INSERT INTO air_oai_facts.airline_traffic_segment
 , airline_oai_code, airline_effective_date, airline_entity_id, airline_entity_key
 , depart_airport_oai_code, depart_airport_effective_date, depart_airport_history_id, depart_airport_history_key
 , arrive_airport_oai_code, arrive_airport_effective_date, arrive_airport_history_id, arrive_airport_history_key
-, aircraft_type_oai_nbr, aircraft_configuration_ref, data_source_code, scheduled_departures_qty, performed_departures_qty
+, aircraft_type_oai_nbr, aircraft_configuration_id, data_source_code, scheduled_departures_qty, performed_departures_qty
 , available_seat_qty, passengers_qty, freight_kgm, mail_kgm, ramp_to_ramp_min, air_time_min, t100_records_qty
 , created_by, created_tmst)
 SELECT md5(year_month_nbr::char(6)
@@ -510,7 +479,7 @@ SELECT md5(year_month_nbr::char(6)
     ||'|'||depart_airport_history_key
     ||'|'||arrive_airport_history_key
     ||'|'||lpad(aircraft_type_oai_nbr::varchar(3),3,'0')
-    ||'|'||aircraft_configuration_ref::char(3)
+    ||'|'||aircraft_configuration_id::smallint
     ) as airline_traffic_segment_key
 	 , year_month_nbr
 	 , service_class_code
@@ -527,7 +496,7 @@ SELECT md5(year_month_nbr::char(6)
 	 , max(arrive_airport_history_id) as arrive_airport_history_id
 	 , arrive_airport_history_key
 	 , aircraft_type_oai_nbr
-	 , aircraft_configuration_ref
+	 , aircraft_configuration_id
 	 , max(data_source_code) as data_source_code
 	 , sum(scheduled_departures_qty) as scheduled_departures_qty
 	 , sum(performed_departures_qty) as performed_departures_qty
@@ -547,33 +516,44 @@ and airline_entity_key is not null
 and depart_airport_history_key is not null 
 and arrive_airport_history_key is not null
 and aircraft_type_oai_nbr is not null 
-and aircraft_configuration_ref is not null
+and aircraft_configuration_id is not null
 --and year_month_nbr between 199101 and 199512
 --and year_month_nbr::char(6) like '1990%'
 GROUP BY year_month_nbr, service_class_code
 	 , airline_entity_key --, airline_oai_code, airline_effective_date
 	 , depart_airport_history_key --, depart_airport_oai_code, depart_airport_effective_date
 	 , arrive_airport_history_key -- , arrive_airport_oai_code, arrive_airport_effective_date
-     , aircraft_type_oai_nbr, aircraft_configuration_ref; 
+     , aircraft_type_oai_nbr, aircraft_configuration_id; 
 
 
--- 3. create dimensional tables by extracting data from the fact tables
--- 3.1. air_oai_dims.aircraft_configurations (aircraft_configuration_ref)
-drop table if exists air_oai_dims.aircraft_configurations;
-create table air_oai_dims.aircraft_configurations as
-select f.aircraft_configuration_ref
-     , max(case f.aircraft_configuration_ref 
-			when 'CMB' then 'Combination Freight and Passenger, Main Deck'
-            when 'FRT' then 'Freight Only, Main Deck'
-            when 'PAX' then 'Passenger Only, Main Deck'
-            when 'SEA' then 'Seaplane'
-            else null end::varchar(255)) as aircraft_configuration_descr
+-- 7.1. create staging table
+DROP TABLE IF EXISTS air_oai_dims.aircraft_configuration_fdw;
+CREATE TABLE air_oai_dims.aircraft_configuration_fdw
+( 
+	code smallint not null
+	, description varchar(255) not null
+);
+
+-- 7.2. load aircraft types into air_oai_dims.aircraft_configuration_fdw
+-- 7.2.1. psql-based data load
+-- psql "postgres://..." -c "\copy air_oai_dims.aircraft_configuration_fdw FROM 'L_AIRCRAFT_CONFIG.csv' CSV HEADER;"
+-- 7.2.2. pg_analytics load (S3 URI)
+DROP TABLE IF EXISTS air_oai_dims.aircraft_configuration_fdw;
+DROP FOREIGN TABLE IF EXISTS air_oai_dims.aircraft_configuration_fdw;
+CREATE FOREIGN TABLE air_oai_dims.aircraft_configuration_fdw ()
+SERVER pg_analytics_s3
+OPTIONS (files 's3://src-aviation/DIMS/CSV/L_AIRCRAFT_CONFIG.csv');
+
+drop table if exists air_oai_dims.aircraft_configuration;
+create table air_oai_dims.aircraft_configuration as
+select 
+	code as aircraft_configuration_id
+	, description as aircraft_configuration_desc
      , current_user::varchar(32) as created_by
      , current_timestamp::timestamp(0) as created_ts
-     , null::char(32) as updated_by
-     , null::timestamp(0) as updated_tmst
-from air_oai_facts.airline_traffic_segment f
-group by 1 order by 1;
+from air_oai_facts.aircraft_configuration_fdw;
+
+
 
 -- 3.2. air_oai_dims.airline_service_classes (service_class_code)
 drop table if exists air_oai_dims.airline_service_classes;
@@ -594,10 +574,31 @@ select f.service_class_code
 from air_oai_facts.airline_traffic_market f
 group by 1 order by 1;
 
+
+-- TODO. create air_oai_dims.airline_traffic_data_sources
+drop table if exists air_oai_dims.airline_traffic_data_sources;
+create table air_oai_dims.airline_traffic_data_sources
+as
+select 'DF'::varchar(5) as service_class_code, 'DOM, INTL carrier'::varchar(55) as descr, 'Domestic Data, Foreign Carriers'::varchar(255) as long_descr union
+select 'DU'::varchar(5) as service_class_code, 'DOM, US carrier'::varchar(55) as descr, 'Domestic Data, US Carriers Only'::varchar(255) as long_descr union
+select 'IF'::varchar(5) as service_class_code, 'INTL, INTL carrier'::varchar(55) as descr, 'International Data, Foreign Carriers'::varchar(255) as long_descr union
+select 'IU'::varchar(5) as service_class_code, 'INTL, US carrier'::varchar(55) as descr, 'International Data, US Carriers Only'::varchar(255) as long_descr
+order by 1;
+
+-- drop view if exists airlines_pg.airline_traffic_data_sources_v:
+create or replace view airlines_pg.airline_traffic_data_sources_v as
+SELECT
+	service_class_code
+	, descr
+	, long_descr
+from air_oai_dims.airline_traffic_data_sources;
+
+
+
 -- 4. add keys and indexes
 -- dimension tables' primary keys
 alter table air_oai_dims.aircraft_configurations 
-add constraint aircraft_configurations_pk primary key (aircraft_configuration_ref);
+add constraint aircraft_configurations_pk primary key (aircraft_configuration_id);
 
 alter table air_oai_dims.airline_service_classes
 add constraint airline_service_classes_pk primary key (service_class_code);
@@ -630,7 +631,7 @@ alter table air_oai_facts.airline_traffic_segment add constraint airline_traffic
 foreign key (service_class_code) references air_oai_dims.airline_service_classes (service_class_code);
 
 alter table air_oai_facts.airline_traffic_segment add constraint airline_traffic_aircraft_configuration_fk 
-foreign key (aircraft_configuration_ref) references air_oai_dims.aircraft_configurations (aircraft_configuration_ref);
+foreign key (aircraft_configuration_id) references air_oai_dims.aircraft_configuration (aircraft_configuration_id);
 
 alter table air_oai_facts.airline_traffic_segment add constraint airline_traffic_aircraft_type_fk 
 foreign key (aircraft_type_oai_nbr) references air_oai_dims.aircraft_types (aircraft_type_oai_nbr);
@@ -654,11 +655,11 @@ alter table air_oai_facts.airline_traffic_segment add constraint airline_traffic
 foreign key (arrive_airport_history_key) references air_oai_dims.airport_history (airport_history_key);
 
 -- 8. create presentation layer views
---drop view if exists airlines_pg.aircraft_configurations_v;
-create or replace view airlines_pg.aircraft_configurations_v as
-SELECT aircraft_configuration_ref
-	 , aircraft_configuration_descr
-FROM air_oai_dims.aircraft_configurations;
+--drop view if exists airlines_pg.aircraft_configuration_v;
+create or replace view airlines_pg.aircraft_configuration_v as
+SELECT aircraft_configuration_id
+	 , aircraft_configuration_desc
+FROM air_oai_dims.aircraft_configuration;
 
 -- drop view if exists airlines_pg.airline_service_classes_v;
 create or replace view airlines_pg.airline_service_classes_v as
