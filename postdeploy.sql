@@ -1180,14 +1180,7 @@ SELECT
     w_air.world_area_name                   AS carrier_wac_name,
     w_air.country_short_name                AS carrier_country_name,
     w_air.country_iso_code                  AS carrier_country_iso,
-    w_air.sovereign_country_name            AS carrier_sovereignty,
-    -- Active Aircraft Catalog
-    act.aircraft_type_oai_nbr,
-    act.aircraft_type_brief_name,
-    act.aircraft_type_long_name,
-    act.manufacturer_name                   AS aircraft_manufacturer,
-    act.aircraft_group_oai_nbr,
-    act.aircraft_oai_type
+    w_air.sovereign_country_name            AS carrier_sovereignty
 FROM airlines_pg.airport_current_v apc
 -- Airport physical location resolved via sequence ID
 LEFT JOIN airlines_pg.world_areas_v w_phys 
@@ -1207,9 +1200,6 @@ LEFT JOIN airlines_pg.airline_entity_new_groups_v ang
 LEFT JOIN airlines_pg.world_areas_v w_air 
        ON aec.world_area_oai_id = w_air.world_area_oai_id
       AND w_air.world_area_latest_ind = 1
--- Active aircraft type reference catalog
-LEFT JOIN airlines_pg.aircraft_types_v act 
-       ON (act.aircraft_type_thru_date IS NULL OR act.aircraft_type_thru_date > CURRENT_DATE)
 WHERE apc.airport_closed_ind = 0
 LIMIT 100;
 
